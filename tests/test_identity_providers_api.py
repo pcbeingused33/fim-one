@@ -539,7 +539,9 @@ class TestConfig:
             return real(name, *args, **kwargs)
 
         monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
-        monkeypatch.setattr(identity_providers, "_ADDRESS_CHECK_SECONDS", 0.5)
+        # Longer than a noisy concurrent GET, short enough that a serialized
+        # request would still be waiting when that GET is measured.
+        monkeypatch.setattr(identity_providers, "_ADDRESS_CHECK_SECONDS", 5.0)
         body = _oidc(
             cast.acme.id, config={"issuer": "https://slow.example.test/x", "client_id": "fim-one"}
         )
@@ -556,7 +558,9 @@ class TestConfig:
             meanwhile = time.perf_counter()
             other = await world.client.get("/api/auth/sso/providers")
             answered_in = time.perf_counter() - meanwhile
-            saved = await asyncio.wait_for(saving, 8.0)
+            # Still in flight: the other request did not queue behind the save.
+            assert not saving.done()
+            saved = await asyncio.wait_for(saving, 12.0)
 
             assert other.status_code == 200 and answered_in < 2.0
             assert saved.status_code == 400
@@ -566,7 +570,7 @@ class TestConfig:
         finally:
             release.set()
             if not saving.done():
-                await asyncio.wait_for(saving, 8.0)
+                await asyncio.wait_for(saving, 12.0)
 
     async def test_an_internal_host_the_operator_named_is_accepted_for_the_instance(
         self, world: World, cast: Cast, monkeypatch: pytest.MonkeyPatch
